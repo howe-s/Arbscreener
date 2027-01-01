@@ -27,6 +27,9 @@ The Flask app is the maintained entry point; the Firebase folders and
 `old_files` contain earlier experiments.
 
 Search accepts a token or pool address (blank uses the example token).
+A pool address is expanded to pairs for that pool's tokens, then results
+are limited to routes that include the searched pool. Queries shorter than
+two characters are rejected.
 Investment is USD. Slippage and fee inputs are fractions: `0.001` means 0.1%.
 Results include same-chain two-pool routes and three-pool cycles, sorted by
 estimated net profit. Triangles apply slippage and fees on every trade;
@@ -36,7 +39,7 @@ price impact. The app does not execute trades. API searches are not exhaustive.
 
 Market data uses the public [DEX Screener API](https://docs.dexscreener.com/api/reference)
 with bounded request timeouts and retries for rate limits. External failures
-return an error instead of a successful empty scan. Logs are bounded and
+return HTTP 502 instead of a successful empty scan. Logs are bounded and
 process-local; the log panel is a development aid, not a multi-user audit trail.
 
 Docker uses Python 3.12 and defaults to port 8080. Build with

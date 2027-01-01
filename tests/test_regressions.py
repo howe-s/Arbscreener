@@ -29,6 +29,21 @@ def test_invalid_inputs_never_fetch(field, value):
     process.assert_not_called()
 
 
+def test_short_search_query_is_rejected_before_fetch():
+    with patch.object(utils, 'process_arbitrage_data') as process:
+        response = app.test_client().post('/landing_page_data', data={'search': 'x'})
+    assert response.status_code == 400
+    assert '2 characters' in response.get_json()['error']
+    process.assert_not_called()
+
+
+def test_market_data_failures_return_bad_gateway():
+    with patch.object(utils, 'process_arbitrage_data', side_effect=requests.Timeout('timed out')):
+        response = app.test_client().post('/landing_page_data', data={'search': '0x123'})
+    assert response.status_code == 502
+    assert response.get_json()['error'] == 'Market data is unavailable. Please try again.'
+
+
 def test_empty_search_uses_default_and_http_methods_are_preserved():
     with patch.object(utils, 'process_arbitrage_data', return_value=[]) as process:
         assert app.test_client().post('/landing_page_data', data={'search': '  '}).status_code == 200
@@ -74,6 +89,47 @@ def test_direct_opportunities_survive_without_a_third_pool():
 def test_usd_snapshot_difference_alone_is_not_an_arbitrage():
     markets = [pair('ab', 'A', 'B', 1), pair('ab2', 'A', 'B', 1, 2)]
     assert utils.find_arbitrage_opportunities(utils.process_token_pairs(markets), 0, 0, 100, []) == []
+
+
+def test_inverted_two_pool_routes_price_the_same_token():
+    # Pool "dear" lists the pair as B/A, so 0.009 A per B means 111.11 B per A.
+    markets = [pair('cheap', 'A', 'B', 100, 100), pair('dear', 'B', 'A', 0.009, 1)]
+    normalized = utils.process_token_pairs(markets)
+    both = utils.find_arbitrage_opportunities(normalized, 0, 0, 100, [], include_unprofitable=True)
+    profits = {(row['pool_pair1_address'], row['pool_pair2_address']): row['int_profit'] for row in both}
+    assert profits[('cheap', 'dear')] == pytest.approx(100 * (1 / 0.009) / 100 - 100)
+    assert profits[('dear', 'cheap')] == pytest.approx(100 * 100 / (1 / 0.009) - 100)
+    winners = utils.find_arbitrage_opportunities(normalized, 0, 0, 100, [])
+    assert [(row['pool_pair1_address'], row['pool_pair2_address']) for row in winners] == [('cheap', 'dear')]
+
+
+def test_pool_address_search_loads_pairs_for_both_tokens():
+    pool = pair('pool-ab', 'A', 'B', 1)
+    token_a_markets = [pool, pair('pool-ab2', 'A', 'B', 1.1, 1.1)]
+    token_b_markets = [pair('pool-bc', 'B', 'C', 2, 2)]
+
+    def fetch(query):
+        return {
+            'pool-ab': [pool],
+            'A': token_a_markets,
+            'B': token_b_markets,
+        }.get(query, [])
+
+    with patch.object(utils, 'fetch_and_cache_pairs', side_effect=fetch):
+        resolved = utils.fetch_pairs_for_query('pool-ab')
+        result = utils.process_arbitrage_data([], 100, 0, 0, 'pool-ab')
+    assert {item.pair_address for item in resolved} == {'pool-ab', 'pool-ab2', 'pool-bc'}
+    assert len(result) == 1
+    assert result[0]['int_profit'] == pytest.approx(10)
+    assert all(utils._route_has_pool(row, 'pool-ab') for row in result)
+
+
+def test_address_search_drops_unrelated_pairs():
+    wanted = pair('pool-ab', 'A', 'B', 1)
+    lookalike = pair('other', 'X', 'Y', 1)
+    with patch.object(utils, 'fetch_and_cache_pairs', return_value=[wanted, lookalike]):
+        resolved = utils.fetch_pairs_for_query('A')
+    assert [item.pair_address for item in resolved] == ['pool-ab']
 
 
 def test_direct_cost_breakdown_reconciles():
@@ -131,6 +187,15 @@ def test_upstream_errors_are_retried_and_not_hidden_as_empty_results():
             utils.fetch_and_cache_pairs('A')
     assert get.call_count == 3
     assert get.call_args.kwargs['timeout'] == (5, 15)
+
+
+def test_invalid_market_payload_is_an_error():
+    response = Mock(status_code=200)
+    response.raise_for_status.return_value = None
+    response.json.side_effect = ValueError('No JSON')
+    with patch.object(utils.requests, 'get', return_value=response):
+        with pytest.raises(requests.RequestException):
+            utils.fetch_and_cache_pairs('A')
 
 
 def test_logs_are_bounded():

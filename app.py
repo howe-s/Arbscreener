@@ -16,6 +16,7 @@ from werkzeug.exceptions import HTTPException
 from flask_caching import Cache
 import logging
 from dotenv import load_dotenv
+import requests
 
 # Configure logging
 logging.basicConfig(
@@ -98,6 +99,8 @@ def fetch_arbitrage_opportunities():
         if not all(math.isfinite(v) for v in (investment_amount, slippage_rate, transaction_fee)) or investment_amount <= 0 or not 0 <= slippage_rate < 1 or not 0 <= transaction_fee < 1:
             return jsonify(error='Investment must be positive; slippage and fee must be fractions from 0 to less than 1.'), 400
         contract_address = request.form.get('search', '').strip() or '7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs'
+        if len(contract_address) < 2:
+            return jsonify(error='Search query must be at least 2 characters.'), 400
 
         logger.debug(f"Processing request with parameters: investment={investment_amount}, slippage={slippage_rate}, fee={transaction_fee}, contract={contract_address}")
 
@@ -111,6 +114,9 @@ def fetch_arbitrage_opportunities():
         )
         
         return jsonify(arbitrage_results), 200
+    except requests.RequestException as e:
+        logger.error(f"Market data request failed: {e}")
+        return jsonify({"error": "Market data is unavailable. Please try again."}), 502
     except Exception as e:
         logger.error(f"Error in fetch_arbitrage_opportunities: {e}")
         return jsonify({"error": "Internal Server Error"}), 500
