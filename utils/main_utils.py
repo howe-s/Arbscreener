@@ -82,13 +82,66 @@ def fetch_and_cache_pairs(contract: Union[str, List[str]]):
     response = requests.get('https://api.dexscreener.com/latest/dex/search',
                             params={'q': search_query}, timeout=(5, 15))
     response.raise_for_status()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise requests.RequestException('DEX Screener returned invalid JSON') from exc
+    if not isinstance(payload, dict):
+        raise requests.RequestException('DEX Screener returned an unexpected payload')
     pairs = []
-    for raw in response.json().get('pairs') or []:
+    for raw in payload.get('pairs') or []:
         try:
             pairs.append(TokenPair(**raw))
         except (TypeError, ValidationError):
             logger.warning('Skipping malformed market data')
     return pairs
+
+
+def _pair_addresses(pair):
+    """Return lowercase pair and token addresses for a market record."""
+    return {
+        str(safe_get(pair, 'pair_address', '')).lower(),
+        str(safe_get(safe_get(pair, 'base_token'), 'address', '')).lower(),
+        str(safe_get(safe_get(pair, 'quote_token'), 'address', '')).lower(),
+    }
+
+
+def _pair_key(pair):
+    return (safe_get(pair, 'chain_id', ''), safe_get(pair, 'pair_address', ''))
+
+
+def fetch_pairs_for_query(query):
+    """
+    Resolve a token or pool search into comparable pairs.
+
+    DEX Screener search returns a single pool when the query is a pair
+    address, which is not enough to build two-pool or three-pool routes.
+    When the query matches a pool, also load pairs for that pool's tokens.
+    Address queries keep only pairs that actually contain the searched
+    address so lookalike tickers do not leak into the scan.
+    """
+    pairs = list(fetch_and_cache_pairs(query) or [])
+    query_l = str(query).strip().lower()
+    if query_l and any(query_l in _pair_addresses(pair) for pair in pairs):
+        pairs = [pair for pair in pairs if query_l in _pair_addresses(pair)]
+
+    token_queries = []
+    for pair in pairs:
+        if str(safe_get(pair, 'pair_address', '')).lower() == query_l:
+            for token in (safe_get(pair, 'base_token'), safe_get(pair, 'quote_token')):
+                address = safe_get(token, 'address')
+                if address and str(address).lower() not in {query_l, 'n/a'}:
+                    token_queries.append(address)
+
+    seen = {_pair_key(pair) for pair in pairs}
+    for address in dict.fromkeys(token_queries):
+        for pair in fetch_and_cache_pairs(address) or []:
+            key = _pair_key(pair)
+            if key not in seen:
+                pairs.append(pair)
+                seen.add(key)
+    return pairs
+
 
 def finite_number(value):
     try:
@@ -161,11 +214,15 @@ def find_arbitrage_opportunities(token_pairs, slippage, fee_percentage, initial_
             shared = tokens1 & tokens2
             if not shared:
                 continue
-            common = p['baseToken_address'] if p['baseToken_address'] in shared else p['quoteToken_address']
+            triangular = len(tokens1 | tokens2) == 3
+            # Two-pool routes must price the same asset on both pools. Using
+            # pair1's base token breaks when the pools list base/quote in
+            # opposite order, which made both directions look profitable.
+            common = (min(shared) if not triangular else
+                      (p['baseToken_address'] if p['baseToken_address'] in shared else p['quoteToken_address']))
             def usd(pair):
                 return pair['price_usd'] if pair['baseToken_address'] == common else pair['price_usd'] / pair['price_native']
             entry, exit_price = usd(p), usd(q)
-            triangular = len(tokens1 | tokens2) == 3
             if not triangular:
                 entry_rate = p['price_native'] if p['baseToken_address'] == common else 1 / p['price_native']
                 exit_rate = q['price_native'] if q['baseToken_address'] == common else 1 / q['price_native']
@@ -497,7 +554,7 @@ def find_arbitrage_opportunities_for_user(token_pairs, purchases, slippage, fee_
     Find arbitrage opportunities based on either user's token pairs or a provided address.
     """
     if not token_pairs:  # If no user data, use the search_address
-        search = fetch_and_cache_pairs(search_address)
+        search = fetch_pairs_for_query(search_address)
         if search:
             token_pairs = process_token_pairs(search)
         else:
@@ -560,9 +617,25 @@ def match_pairs_with_opportunities(opportunities, quote_pairs, pair_chains):
     return opportunities_with_pairs
 
 
+def _route_has_pool(opportunity, pool_address):
+    needle = str(pool_address).strip().lower()
+    return needle in {
+        str(opportunity.get(f'pool_pair{n}_address', '')).lower() for n in (1, 2, 3)
+    }
+
+
 def process_arbitrage_data(user_purchases, initial_investment, slippage, fee_percentage, search_address=None, include_unprofitable=False):
     logger.info('Processing arbitrage data')
     token_pairs = gather_token_pairs_from_purchases(user_purchases)
+    pool_query = False
+    if not token_pairs:
+        resolved = fetch_pairs_for_query(search_address) if search_address else []
+        if not resolved:
+            logger.warning("No token pairs found for the given address.")
+            return []
+        needle = str(search_address).strip().lower()
+        pool_query = any(str(safe_get(pair, 'pair_address', '')).lower() == needle for pair in resolved)
+        token_pairs = process_token_pairs(resolved)
 
     logger.info('Finding arbitrage opportunities')
     arbitrage_opportunities = find_arbitrage_opportunities_for_user(token_pairs, user_purchases, slippage, fee_percentage, initial_investment, search_address, include_unprofitable)
@@ -593,6 +666,8 @@ def process_arbitrage_data(user_purchases, initial_investment, slippage, fee_per
               {o['pair1_baseToken_address'], o['pair1_quoteToken_address']} ==
               {o['pair2_baseToken_address'], o['pair2_quoteToken_address']}]
     sorted_opportunities = sorted(direct + all_three_contracts, key=lambda x: x['int_profit'], reverse=True)
+    if pool_query:
+        sorted_opportunities = [o for o in sorted_opportunities if _route_has_pool(o, search_address)]
     logger.info(f'Total arbitrage opportunities: {len(sorted_opportunities)}')
 
     return sorted_opportunities
