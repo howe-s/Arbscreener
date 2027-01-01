@@ -108,6 +108,13 @@ test_coverage/
 notes.txt
 TODOLIST.txt
 
+# Foundry / BNB fork
+contracts/out/
+contracts/cache/
+cache/
+bnb/deployment.json
+lib/
+
 # Cursor rules
 .cursorrules
 zoldReference

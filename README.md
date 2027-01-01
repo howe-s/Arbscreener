@@ -67,3 +67,35 @@ routes remain inspectable; existing API callers retain the positive-only
 default. Three-pool cycles display their best direction. Run
 `node tests/test_frontend.js` for calculation, missing-data, sorting and
 HTML-escaping checks, alongside the Python suite.
+
+## BNB Chain fork page
+
+`/bnb` lists single-chain BNB routes from direct pool reads, not DEX Screener.
+The app talks to a local Anvil fork (`BNB_RPC_URL`, default
+`http://127.0.0.1:8545`). Execution refuses any non-loopback RPC.
+
+RPC choice: fork from `https://bsc-rpc.publicnode.com`. It is free, needs no
+API key, supports `eth_getLogs`, and stayed in sync with the official
+dataseed. Official `bsc-dataseed` endpoints disable `eth_getLogs`.
+
+Start a fork, then the app:
+
+```sh
+anvil --fork-url https://bsc-rpc.publicnode.com --chain-id 31337 --port 8545
+python app.py
+```
+
+Open http://localhost:8080/bnb. Scan prices PancakeSwap V2/V3 and Biswap
+pools through Multicall3, simulates survivors with V2 math and the Pancake
+V3 quoter, subtracts gas, and lists only routes above the USD floor.
+Approve re-simulates at the latest block, then asks MetaMask or Rabby to
+sign. A local fork demo account can submit through Anvil without the app
+ever seeing a private key.
+
+`BnbArbExecutor` runs every leg in one transaction and reverts unless the
+final start-token balance is at least start + minProfit. Flash execution is
+available when the first leg is a V2 pool. Do not deploy this to BNB
+mainnet from this repo.
+
+Forge tests: `forge test --fork-url http://127.0.0.1:8545`.
+Python fork checks: `BNB_RPC_URL=http://127.0.0.1:8545 python -m pytest -q tests/test_bnb.py tests/test_bnb_fork.py`.

@@ -71,6 +71,92 @@ def favicon():
     return app.send_static_file('favicon.svg')
 
 
+@app.route('/bnb')
+def bnb_page():
+    return render_template('bnb.html')
+
+
+@app.route('/api/bnb/status')
+def bnb_status():
+    try:
+        from bnb.service import status
+        return jsonify(status())
+    except Exception as e:
+        logger.error(f"BNB status failed: {e}")
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route('/api/bnb/scan', methods=['POST'])
+def bnb_scan():
+    try:
+        from bnb.service import run_scan, ensure_executor
+        payload = request.get_json(silent=True) or {}
+        ensure_executor()
+        result = run_scan(
+            min_profit=payload.get('min_profit_usd'),
+            notional=payload.get('trade_usd'),
+        )
+        return jsonify(result)
+    except Exception as e:
+        logger.error(f"BNB scan failed: {e}")
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route('/api/bnb/resimulate', methods=['POST'])
+def bnb_resimulate():
+    try:
+        from bnb.service import resimulate
+        payload = request.get_json(silent=True) or {}
+        return jsonify(resimulate(payload.get('route_id'), payload.get('min_profit_usd')))
+    except Exception as e:
+        logger.error(f"BNB resimulate failed: {e}")
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route('/api/bnb/build', methods=['POST'])
+def bnb_build():
+    try:
+        from bnb.service import build_execution, get_route, resimulate
+        payload = request.get_json(silent=True) or {}
+        checked = resimulate(payload.get('route_id'), payload.get('min_profit_usd'))
+        if not checked.get('ok'):
+            return jsonify(checked), 409
+        built = build_execution(checked['route'], payload.get('account'), payload.get('use_flash'))
+        return jsonify(built)
+    except Exception as e:
+        logger.error(f"BNB build failed: {e}")
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route('/api/bnb/fork-send', methods=['POST'])
+def bnb_fork_send():
+    """Submit a transaction through the local fork node. No private key is accepted."""
+    try:
+        from bnb.config import assert_fork_rpc, FORK_DEMO_ACCOUNT
+        from bnb.rpc import connect
+        assert_fork_rpc()
+        tx = request.get_json(silent=True) or {}
+        if (tx.get('from') or '').lower() != FORK_DEMO_ACCOUNT.lower():
+            return jsonify({"error": "Fork demo send is limited to the local Anvil account."}), 403
+        if any(key in tx for key in ('privateKey', 'private_key', 'mnemonic')):
+            return jsonify({"error": "Private keys are not accepted."}), 400
+        w3 = connect(require_fork=True)
+        payload = {
+            'from': tx['from'],
+            'to': tx['to'],
+            'data': tx['data'],
+            'gas': int(tx['gas'], 16) if isinstance(tx['gas'], str) else int(tx['gas']),
+            'gasPrice': int(tx['gasPrice'], 16) if isinstance(tx['gasPrice'], str) else int(tx['gasPrice']),
+            'value': 0,
+        }
+        tx_hash = w3.eth.send_transaction(payload)
+        receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
+        return jsonify({"hash": tx_hash.hex(), "status": receipt['status']})
+    except Exception as e:
+        logger.error(f"BNB fork send failed: {e}")
+        return jsonify({"error": str(e)}), 400
+
+
 @app.route('/', methods=['GET', 'POST'])
 def index():
     logger.info("Handling request to index route")

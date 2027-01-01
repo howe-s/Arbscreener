@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arbscreener · BNB Chain</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/bnb.css') }}">
+  <script src="{{ url_for('static', filename='bnb.js') }}" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Arbscreener home"><span class="brand-mark">↗</span>arb<span class="brand-light">screener</span></a>
+    <nav class="header-nav"><a href="/">DEX Screener desk</a><a href="/bnb" aria-current="page">BNB Chain</a></nav>
+  </header>
+  <main>
+    <section class="intro">
+      <div>
+        <p class="eyebrow">BNB CHAIN · SINGLE CHAIN</p>
+        <h1>Only routes that<br>clear the floor.</h1>
+        <p class="intro-copy">On-chain PancakeSwap V2/V3 and Biswap reads. Each listed route is simulated at the latest fork block, with fees, price impact and gas already taken out.</p>
+      </div>
+      <div class="estimate-note"><span class="small-dot"></span><div><strong>Fork only. Your wallet signs.</strong><p>The app never asks for a private key.<br>Approve re-simulates, then your wallet signs.</p></div></div>
+    </section>
+
+    <section class="scan-panel bnb-controls">
+      <div class="scan-fields">
+        <label>Minimum net profit · USD<input id="min-profit" type="number" min="0" step="0.01" value="0.25"></label>
+        <label>Trade size · USD<input id="trade-usd" type="number" min="10" step="10" value="1000"></label>
+        <button id="scan-button" class="primary" type="button">Scan latest block <span aria-hidden="true">↗</span></button>
+      </div>
+      <p class="bnb-status" id="chain-status">Connecting to the local fork…</p>
+    </section>
+
+    <p id="message" role="status" aria-live="polite"></p>
+
+    <section class="metrics" aria-label="Scan overview">
+      <div><p>Candidates</p><strong id="metric-candidates">—</strong><span>Same-chain routes priced</span></div>
+      <div><p>Cleared floor</p><strong id="metric-cleared">—</strong><span>Net of fees, impact, gas</span></div>
+      <div><p>Best net</p><strong id="metric-best">—</strong><span>USD after gas</span></div>
+      <div><p>Block</p><strong id="metric-block">—</strong><span id="metric-age">Freshness starts after a scan</span></div>
+    </section>
+
+    <section>
+      <div class="list-heading"><div><h2>Profitable routes</h2><p id="result-count">Scan the fork to price live pools.</p></div><span class="sort-label">Highest net profit first ↓</span></div>
+      <div id="routes"><div class="empty-state"><span class="empty-mark">↗</span><h3>No scan yet.</h3><p>Routes go stale within seconds.<br>Approve always re-simulates at the latest block.</p></div></div>
+    </section>
+
+    <footer>
+      <p>Listed net profit is the executor’s minProfit floor. If the trade cannot clear it, the transaction reverts.</p>
+      <p>BNB public mempool arbs are heavily contested by MEV searchers. This page is a fork demonstration, not a live trading desk.</p>
+      <span>ARBscreener / BNB Chain fork</span>
+    </footer>
+  </main>
+</body>
+</html>
